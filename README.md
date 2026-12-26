@@ -1,5 +1,9 @@
 # Twiggy Genie
 
+**Live Web App:** https://twiggy-genie-611c.onrender.com  
+**Live Remote MCP Endpoint (Streamable HTTP):** `https://twiggy-genie-611c.onrender.com/mcp`  
+**Health Check:** https://twiggy-genie-611c.onrender.com/health
+
 **Twiggy Genie** is an AI food-ordering platform over **Streamable HTTP MCP** built for the India AI Open Round 2 challenge. It comprises three tightly integrated layers seeded from the official dataset (`120` restaurants, `3,000` dishes across 6 Indian cities, `40` test intents):
 
 1. **Twiggy Commerce & Guardrail API** (`FastAPI` + `SQLite`) — user auth, dietary/allergen profiles, Haversine ETA calculation, closed-kitchen enforcement, cart isolation, high-entropy confirmation capability tokens, and an async order lifecycle simulator.
@@ -51,10 +55,10 @@ Open `http://localhost:8000` in Chrome or Edge (for Web Speech API voice support
 
 ### Automated Eval / MCP Bearer Token (`POST /api/eval/token`)
 
-Create an isolated user with any dietary profile and receive a bearer token usable against `/mcp`:
+Create an isolated user with any dietary profile and receive a bearer token usable against `/mcp` (use `https://twiggy-genie-611c.onrender.com` for the live deployment or `http://localhost:8000` locally):
 
 ```powershell
-curl -X POST http://localhost:8000/api/eval/token `
+curl -X POST https://twiggy-genie-611c.onrender.com/api/eval/token `
   -H "Content-Type: application/json" `
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
@@ -64,7 +68,7 @@ Response:
 {"token": "tw_...", "profile": {"city": "Bengaluru", "diet": "veg", "allergens": ["peanut"], "budget": 500, ...}}
 ```
 
-Then send MCP JSON-RPC calls to `POST http://localhost:8000/mcp` with header `Authorization: Bearer <token>`:
+Then send MCP JSON-RPC calls to `POST https://twiggy-genie-611c.onrender.com/mcp` with header `Authorization: Bearer <token>`:
 
 ```json
 {
@@ -84,7 +88,7 @@ You can also view your live token, copyable Claude Desktop / Cursor config, and 
 
 ## Tests & Evaluation Results
 
-Run unit/integration tests and the 40-intent + 15-trap evaluation suite:
+Run unit/integration tests and the 40-intent + 21-trap evaluation suite:
 
 ```powershell
 pytest -v
@@ -118,4 +122,4 @@ Evaluated across **all 40 dataset intents** (`1797832421911-twiggy_genie_v1/twig
 ## AI Usage Log
 
 - **Development assistance**: Used AI coding assistance (Antigravity) to scaffold modular FastAPI endpoints, Streamable HTTP MCP JSON-RPC schemas, SQLite schema migrations, the editorial CSS/vanilla JS SPA, and pytest/eval test harnesses.
-- **Verification**: Every module, guardrail boundary, confirmation capability check, and UI interaction was reviewed and verified via automated `pytest` assertions and the 40-intent + 15-trap evaluation suite.
+- **Verification**: Every module, guardrail boundary, confirmation capability check, and UI interaction was reviewed and verified via automated `pytest` assertions (`25/25`), the `40`-intent + `21`-trap evaluation suite, and live smoke checks on `https://twiggy-genie-611c.onrender.com`.
