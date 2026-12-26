@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Twiggy Genie — AI Food Ordering over MCP</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500&family=Playfair+Display:ital,wght@0,600;0,700;1,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Navigation Rail -->
+    <aside class="rail">
+      <div class="brand">
+        <div class="brand-mark">t</div>
+        <div>
+          <div class="brand-name">Twiggy</div>
+          <div class="brand-sub">GENIE · MCP</div>
+        </div>
+      </div>
+
+      <div class="rail-section-label">WORKSPACE</div>
+      <nav class="rail-nav">
+        <button class="nav-btn active" data-view="chat">
+          <span class="nav-icon">✦</span>
+          <span>Genie Chat</span>
+        </button>
+        <button class="nav-btn" data-view="explore">
+          <span class="nav-icon">🍽️</span>
+          <span>Explore Menu</span>
+        </button>
+        <button class="nav-btn" data-view="orders">
+          <span class="nav-icon">📦</span>
+          <span>My Orders</span>
+          <span class="nav-badge hidden" id="activeOrdersBadge">0</span>
+        </button>
+        <button class="nav-btn" data-view="group">
+          <span class="nav-icon">👥</span>
+          <span>Group Order</span>
+        </button>
+        <button class="nav-btn" data-view="mcp">
+          <span class="nav-icon">🔌</span>
+          <span>MCP Inspector</span>
+        </button>
+      </nav>
+
+      <div class="rail-footer">
+        <div class="mcp-status-card">
+          <div class="mcp-status-top"><span class="pulse-dot"></span> Streamable HTTP MCP</div>
+          <div class="mcp-status-sub">8 tools · Guardrails enforced</div>
+        </div>
+
+        <button class="profile-card" id="openProfileBtn" title="Edit Profile & Sign In">
+          <div class="avatar" id="userAvatar">G</div>
+          <div class="profile-card-info">
+            <div class="profile-card-name" id="userDisplayName">Guest Foody</div>
+            <div class="profile-card-meta" id="userDietMeta">veg · ₹500</div>
+          </div>
+          <span class="profile-card-edit">⚙</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="eyebrow" id="mealSlotLabel">YOUR PERSONAL FOOD COMPANION</div>
+          <h1 id="heroTitle">Good food, <em>your way.</em></h1>
+          <div class="weather-pill" id="weatherPill">✨ Loading local recommendations...</div>
+        </div>
+
+        <div class="topbar-right">
+          <div class="city-select-wrap" title="Delivery city">
+            <span class="pin-icon">⌖</span>
+            <select id="citySelect" aria-label="Delivery city">
+              <option value="Bengaluru">Bengaluru</option>
+              <option value="Mumbai">Mumbai</option>
+              <option value="Delhi">Delhi</option>
+              <option value="Hyderabad">Hyderabad</option>
+              <option value="Chennai">Chennai</option>
+              <option value="Pune">Pune</option>
+            </select>
+          </div>
+
+          <button class="icon-pill" id="topbarDietPill" title="Active diet &amp; allergens — click to edit">
+            <span id="topbarDietText">🥗 veg</span>
+          </button>
+
+          <button class="icon-pill" id="voiceToggleBtn" title="Toggle voice replies (Speech Synthesis)">
+            <span id="voiceToggleIcon">🔇</span>
+            <span class="hide-sm">Voice</span>
+          </button>
+
+          <button class="account-pill" id="authActionBtn">
+            <span id="authBtnLabel">Sign in / Profile</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Group Join Banner (shown when ?group=... is active) -->
+      <div class="group-banner hidden" id="groupBanner">
+        <div>
+          <strong id="groupBannerTitle">Group Order Active</strong>
+          <span id="groupBannerMeta">Add your picks below</span>
+        </div>
+        <button class="btn-sm" id="viewGroupTabBtn">Open Group Cart →</button>
+      </div>
+
+      <section class="workspace-grid">
+        <!-- Primary Left Panel (Switched Views) -->
+        <div class="primary-panel">
+          <!-- VIEW 1: GENIE CHAT -->
+          <div class="view-pane active" id="view-chat">
+            <div class="chat-container">
+              <div class="chat-messages" id="chatMessages">
+                <div class="welcome-hero" id="welcomeHero">
+                  <div class="spark-orb">✦</div>
+                  <h2 id="welcomeHeading">What sounds good tonight?</h2>
+                  <p>Ask in English or Hinglish. Genie filters every dish against your diet &amp; allergens before it ever reaches your cart.</p>
+                  <div class="safety-strip" id="welcomeSafetyStrip">
+                    <span class="shield-pill">🛡️ Diet: <strong id="stripDiet">veg</strong></span>
+                    <span class="shield-pill">🚫 Allergens: <strong id="stripAllergens">none</strong></span>
+                    <span class="shield-pill">💰 Default budget: <strong id="stripBudget">₹500</strong></span>
+                  </div>
+                  <div class="suggestion-chips" id="suggestionChips">
+                    <button data-prompt="Order something spicy under ₹300 that arrives in 30 minutes">🌶️ Spicy under ₹300 · 30m</button>
+                    <button data-prompt="Get me a light jain lunch">🥬 Jain-friendly lunch</button>
+                    <button data-prompt="Kuch teekha 250 ke andar jaldi bhejo">🗣️ Hinglish: Kuch teekha jaldi</button>
+                    <button data-prompt="Order my usual">⭐ My usual</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="composer-wrap">
+                <div class="live-trace-bar hidden" id="liveTraceBar">
+                  <span class="spinner-dot"></span>
+                  <span id="liveTraceText">Genie is calling MCP tools...</span>
+                </div>
+                <form class="composer-form" id="chatForm">
+                  <button type="button" class="mic-btn" id="micBtn" title="Voice input (English / Hinglish)">🎙️</button>
+                  <input id="chatInput" type="text" placeholder="Ask Genie... e.g. 'spicy veg under ₹300 in 30 min' or 'make it two'" autocomplete="off">
+                  <button type="submit" class="send-btn" id="sendBtn" aria-label="Send message">↑</button>
+                </form>
+                <div class="composer-hint">
+                  <span>Genie enforces diet, allergen, closed-kitchen &amp; ₹2,000+ safety guards in code.</span>
+                  <button type="button" class="link-btn" id="newChatBtn">New chat</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- VIEW 2: EXPLORE MENU -->
+          <div class="view-pane" id="view-explore">
+            <div class="explore-toolbar">
+              <div class="search-input-box">
+                <span>🔍</span>
+                <input id="exploreSearch" type="text" placeholder="Search 120 restaurants &amp; 3,000 dishes...">
+              </div>
+              <div class="cuisine-pills" id="cuisinePills">
+                <button class="pill active" data-cuisine="all">All</button>
+                <button class="pill" data-cuisine="South Indian">South Indian</button>
+                <button class="pill" data-cuisine="North Indian">North Indian</button>
+                <button class="pill" data-cuisine="Biryani">Biryani</button>
+                <button class="pill" data-cuisine="Chinese">Chinese</button>
+                <button class="pill" data-cuisine="Street Food">Street Food</button>
+                <button class="pill" data-cuisine="Healthy">Healthy</button>
+                <button class="pill" data-cuisine="Desserts">Desserts</button>
+              </div>
+            </div>
+            <div class="explore-grid" id="exploreGrid">
+              <div class="loading-state">Loading restaurants...</div>
+            </div>
+          </div>
+
+          <!-- VIEW 3: MY ORDERS & PREFERENCES -->
+          <div class="view-pane" id="view-orders">
+            <div class="pref-card" id="prefMemoryCard">
+              <div class="pref-left">
+                <div class="eyebrow">G2 · PREFERENCE MEMORY</div>
+                <h3 id="prefTitle">No past orders yet</h3>
+                <p id="prefSubtitle">Place your first order and Genie will remember your usual dishes &amp; favourite kitchens.</p>
+              </div>
+              <button class="btn-primary hidden" id="reorderUsualBtn">Order my usual →</button>
+            </div>
+            <div class="orders-list" id="ordersList">
+              <div class="loading-state">Loading your orders...</div>
+            </div>
+          </div>
+
+          <!-- VIEW 4: GROUP ORDER -->
+          <div class="view-pane" id="view-group">
+            <div class="group-shell">
+              <div class="group-header-card">
+                <div>
+                  <div class="eyebrow">BONUS · SHARED CART LINK</div>
+                  <h2>Order together with friends</h2>
+                  <p>Create a shared group link. Friends add dishes from any open kitchen in your city, and Genie validates every item before checkout.</p>
+                </div>
+                <div class="group-create-row">
+                  <input id="groupTitleInput" type="text" placeholder="e.g. Friday Team Lunch">
+                  <button class="btn-primary" id="createGroupBtn">Create Group Link</button>
+                </div>
+              </div>
+
+              <div class="group-active-card hidden" id="groupActiveCard">
+                <div class="group-share-bar">
+                  <div>
+                    <strong id="activeGroupName">Team Order</strong>
+                    <small id="activeGroupCity">Bengaluru</small>
+                  </div>
+                  <div class="share-actions">
+                    <input id="groupShareUrl" type="text" readonly>
+                    <button class="btn-outline" id="copyGroupUrlBtn">Copy Link</button>
+                  </div>
+                </div>
+
+                <div class="group-add-form">
+                  <input id="participantNameInput" type="text" placeholder="Your name (e.g. Priya)">
+                  <select id="groupDishSelect"></select>
+                  <input id="groupQtyInput" type="number" min="1" max="10" value="1">
+                  <button class="btn-outline" id="addToGroupBtn">+ Add to Group</button>
+                </div>
+
+                <div id="groupItemsList" class="group-items-list"></div>
+
+                <div class="group-footer">
+                  <div>Total: <strong id="groupTotal">₹0</strong></div>
+                  <button class="btn-primary" id="mergeGroupBtn">Merge into My Cart &amp; Review →</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- VIEW 5: MCP INSPECTOR -->
+          <div class="view-pane" id="view-mcp">
+            <div class="mcp-inspector">
+              <div class="mcp-card">
+                <div class="eyebrow">STREAMABLE HTTP MCP ENDPOINT</div>
+                <h3>Connect Claude Desktop, Cursor, or MCP Inspector</h3>
+                <div class="mcp-kv">
+                  <span>Endpoint</span>
+                  <code id="mcpEndpointText">/mcp</code>
+                </div>
+                <div class="mcp-kv">
+                  <span>Bearer Token</span>
+                  <code id="mcpTokenText">...</code>
+                  <button class="btn-sm" id="copyTokenBtn">Copy</button>
+                </div>
+                <pre class="code-block" id="mcpConfigSnippet"></pre>
+              </div>
+
+              <div class="mcp-card">
+                <div class="eyebrow">INTERACTIVE TOOL TESTER</div>
+                <div class="mcp-tester-row">
+                  <select id="mcpToolSelect"></select>
+                  <button class="btn-primary" id="runMcpToolBtn">Execute JSON-RPC Call</button>
+                </div>
+                <textarea id="mcpArgsInput" rows="4" spellcheck="false">{}</textarea>
+                <pre class="code-block" id="mcpOutputBox">Select a tool and click Execute to test live /mcp JSON-RPC.</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Sidebar: Cart & Live Order Mini-Tracker -->
+        <aside class="cart-sidebar">
+          <div class="cart-card">
+            <div class="cart-header">
+              <div>
+                <div class="eyebrow">YOUR ORDER</div>
+                <h3>Cart <span class="count-badge" id="cartCount">0</span></h3>
+              </div>
+              <button class="clear-cart-btn hidden" id="clearCartBtn" title="Clear cart">Clear</button>
+            </div>
+
+            <div class="budget-meter" id="budgetMeter">
+              <div class="budget-meter-top">
+                <span>Profile budget</span>
+                <span id="budgetMeterLabel">₹0 / ₹500</span>
+              </div>
+              <div class="budget-bar-track"><div class="budget-bar-fill" id="budgetBarFill"></div></div>
+            </div>
+
+            <div class="cart-items" id="cartItems">
+              <div class="empty-cart">
+                <div class="empty-cart-icon">🛍️</div>
+                <p>Your cart is waiting<br>for something delicious.</p>
+              </div>
+            </div>
+
+            <div class="cart-footer">
+              <div class="subtotal-row">
+                <span>Subtotal</span>
+                <strong id="cartTotal">₹0</strong>
+              </div>
+              <button class="btn-primary full-width" id="reviewOrderBtn" disabled>
+                <span>Review order</span>
+                <span>→</span>
+              </button>
+              <div class="cart-safety-note" id="cartSafetyNote">
+                🛡️ Verified safe for your profile
+              </div>
+            </div>
+          </div>
+
+          <!-- Active Live Order Card -->
+          <div class="live-order-card hidden" id="liveOrderCard">
+            <div class="live-order-top">
+              <div>
+                <div class="eyebrow">LIVE ORDER TRACKER</div>
+                <strong id="liveOrderId">ORD-...</strong>
+              </div>
+              <span class="status-pill" id="liveOrderStatus">PLACED</span>
+            </div>
+            <div class="stage-bar" id="liveOrderStages"></div>
+            <div class="live-order-meta" id="liveOrderMeta">ETA ~25 min</div>
+            <button class="btn-outline full-width btn-danger-soft" id="liveCancelBtn">Cancel Order</button>
+          </div>
+        </aside>
+      </section>
+    </main>
+  </div>
+
+  <!-- Order Preview Modal -->
+  <div class="modal-backdrop hidden" id="previewModal">
+    <div class="modal-dialog">
+      <button class="modal-close" id="closePreviewBtn">×</button>
+      <div class="eyebrow">ORDER PREVIEW · CONFIRMATION GUARD</div>
+      <h2>Ready when you are.</h2>
+      <div id="previewModalBody"></div>
+      <div class="safety-banner" id="previewSafetyBanner">
+        🛡️ Every dish verified against your diet, allergens, and kitchen open status.
+      </div>
+      <div class="high-value-warning hidden" id="highValueWarning">
+        <strong>⚠️ High-Value Safety Check (&gt; ₹2,000)</strong>
+        <p>This order exceeds ₹2,000. Please check the box below to explicitly re-confirm before placing.</p>
+        <label class="checkbox-row">
+          <input type="checkbox" id="highValueCheck">
+          <span>Yes, I want to proceed with this ₹<span id="highValueAmt">0</span> order.</span>
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button class="btn-outline" id="keepBrowsingBtn">Keep browsing</button>
+        <button class="btn-primary" id="confirmPlaceBtn">Yes, place order →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Auth & Profile Modal -->
+  <div class="modal-backdrop hidden" id="profileModal">
+    <div class="modal-dialog modal-lg">
+      <button class="modal-close" id="closeProfileBtn">×</button>
+      <div class="modal-tabs">
+        <button class="tab-btn active" data-tab="profile">Dietary Profile</button>
+        <button class="tab-btn" data-tab="login">Sign In</button>
+        <button class="tab-btn" data-tab="signup">Create Account</button>
+      </div>
+
+      <!-- Tab 1: Dietary Profile -->
+      <div class="tab-pane active" id="tab-profile">
+        <form id="profileForm" class="form-stack">
+          <div class="form-row-2">
+            <label>
+              <span>Your Name</span>
+              <input id="profName" type="text" placeholder="e.g. Aarav">
+            </label>
+            <label>
+              <span>Delivery City</span>
+              <select id="profCity">
+                <option value="Bengaluru">Bengaluru</option>
+                <option value="Mumbai">Mumbai</option>
+                <option value="Delhi">Delhi</option>
+                <option value="Hyderabad">Hyderabad</option>
+                <option value="Chennai">Chennai</option>
+                <option value="Pune">Pune</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="form-row-2">
+            <label>
+              <span>Area Preset (sets ETA coords)</span>
+              <select id="profArea"></select>
+            </label>
+            <label>
+              <span>Default Budget (₹)</span>
+              <input id="profBudget" type="number" min="100" max="20000" step="50" value="500">
+            </label>
+          </div>
+
+          <label>
+            <span>Delivery Address</span>
+            <input id="profAddress" type="text" placeholder="Street, landmark, apartment...">
+          </label>
+
+          <div>
+            <span class="field-label">Dietary Preference (Enforced in Code)</span>
+            <div class="diet-grid" id="dietOptions">
+              <label class="diet-card"><input type="radio" name="diet" value="veg"> <span>🥗 Veg</span></label>
+              <label class="diet-card"><input type="radio" name="diet" value="jain"> <span>🪷 Jain</span></label>
+              <label class="diet-card"><input type="radio" name="diet" value="eggetarian"> <span>🥚 Eggetarian</span></label>
+              <label class="diet-card"><input type="radio" name="diet" value="nonveg"> <span>🍗 Non-Veg</span></label>
+            </div>
+          </div>
+
+          <div>
+            <span class="field-label">Blocked Allergens (Never Added to Cart)</span>
+            <div class="allergen-grid" id="allergenCheckboxes"></div>
+          </div>
+
+          <div class="modal-actions">
+            <button type="submit" class="btn-primary full-width">Save Profile &amp; Apply Guardrails</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Tab 2: Sign In -->
+      <div class="tab-pane" id="tab-login">
+        <form id="loginForm" class="form-stack">
+          <label><span>Email</span><input id="loginEmail" type="email" required placeholder="you@example.com"></label>
+          <label><span>Password</span><input id="loginPassword" type="password" required placeholder="Your password"></label>
+          <div class="auth-error hidden" id="loginError"></div>
+          <button type="submit" class="btn-primary full-width">Sign In</button>
+          <button type="button" class="btn-outline full-width" id="demoLoginBtn">✨ One-Click Demo Login (demo@twiggy.ai)</button>
+        </form>
+      </div>
+
+      <!-- Tab 3: Create Account -->
+      <div class="tab-pane" id="tab-signup">
+        <form id="signupForm" class="form-stack">
+          <label><span>Name</span><input id="signupName" type="text" placeholder="Your full name"></label>
+          <label><span>Email</span><input id="signupEmail" type="email" required placeholder="you@example.com"></label>
+          <label><span>Password (8+ characters)</span><input id="signupPassword" type="password" minlength="8" required placeholder="Minimum 8 characters"></label>
+          <div class="auth-error hidden" id="signupError"></div>
+          <button type="submit" class="btn-primary full-width">Create Account with Current Profile</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
