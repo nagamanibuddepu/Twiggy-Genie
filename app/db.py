@@ -282,7 +282,8 @@ def init_db_and_catalog() -> None:
                     total INTEGER NOT NULL,
                     expires REAL NOT NULL,
                     used INTEGER DEFAULT 0,
-                    high_value_confirmed INTEGER DEFAULT 0
+                    high_value_confirmed INTEGER DEFAULT 0,
+                    budget_confirmed INTEGER DEFAULT 0
                 );
                 CREATE TABLE IF NOT EXISTS orders (
                     id TEXT PRIMARY KEY,
@@ -334,6 +335,8 @@ def init_db_and_catalog() -> None:
                 conn.execute("ALTER TABLE confirmations ADD COLUMN cart_hash TEXT DEFAULT ''")
             if "high_value_confirmed" not in conf_cols:
                 conn.execute("ALTER TABLE confirmations ADD COLUMN high_value_confirmed INTEGER DEFAULT 0")
+            if "budget_confirmed" not in conf_cols:
+                conn.execute("ALTER TABLE confirmations ADD COLUMN budget_confirmed INTEGER DEFAULT 0")
             ord_cols = _table_columns(conn, "orders")
             if "status_history" not in ord_cols:
                 conn.execute("ALTER TABLE orders ADD COLUMN status_history TEXT DEFAULT '[]'")

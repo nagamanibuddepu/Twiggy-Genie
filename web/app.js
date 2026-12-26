@@ -462,10 +462,10 @@ function bindDynamicCardHandlers(root) {
 // --- Preview Modal & Order Placement ---
 
 async function openPreviewModal() {
-  const prev = await mcpCall('preview_order', { high_value_confirmed: false });
-  if (prev.requires_reconfirmation) {
+  const prev = await mcpCall('preview_order', { high_value_confirmed: false, budget_confirmed: false });
+  if (prev.requires_reconfirmation || prev.requires_budget_confirmation) {
     state.pendingPreview = prev;
-    renderPreviewModalContent(prev, true);
+    renderPreviewModalContent(prev, Boolean(prev.requires_reconfirmation), Boolean(prev.requires_budget_confirmation));
     $('#previewModal').classList.remove('hidden');
     return;
   }
@@ -474,11 +474,11 @@ async function openPreviewModal() {
     return;
   }
   state.pendingPreview = prev;
-  renderPreviewModalContent(prev, false);
+  renderPreviewModalContent(prev, false, false);
   $('#previewModal').classList.remove('hidden');
 }
 
-function renderPreviewModalContent(prev, needsHighValue) {
+function renderPreviewModalContent(prev, needsHighValue, needsBudgetOverride = false) {
   $('#previewModalBody').innerHTML =
     prev.items.map((x) => `
       <div class="preview-item">
@@ -491,9 +491,19 @@ function renderPreviewModalContent(prev, needsHighValue) {
   const warn = $('#highValueWarning');
   const check = $('#highValueCheck');
   check.checked = false;
-  if (needsHighValue) {
+  if (needsHighValue || needsBudgetOverride) {
     warn.classList.remove('hidden');
-    $('#highValueAmt').textContent = prev.total;
+    const budget = prev.profile_budget || state.profile.budget || 500;
+    if (needsHighValue) {
+      $('#previewGuardTitle').textContent = '⚠️ High-Value Safety Check (> ₹2,000)';
+      $('#previewGuardDesc').textContent = needsBudgetOverride
+        ? `This ₹${prev.total} order exceeds both ₹2,000 and your ₹${budget} budget. Please explicitly confirm before placing.`
+        : 'This order exceeds ₹2,000. Please check the box below to explicitly re-confirm before placing.';
+    } else {
+      $('#previewGuardTitle').textContent = `⚠️ Budget Limit Check (> ₹${budget})`;
+      $('#previewGuardDesc').textContent = `This ₹${prev.total} order exceeds your saved ₹${budget} budget. Check the box below to explicitly override your budget.`;
+    }
+    $('#previewGuardLabel').innerHTML = `Yes, I want to proceed with this ₹<span>${prev.total}</span> order.`;
   } else {
     warn.classList.add('hidden');
   }
@@ -879,12 +889,15 @@ function wireEvents() {
   $('#closePreviewBtn').onclick = $('#keepBrowsingBtn').onclick = () => $('#previewModal').classList.add('hidden');
   $('#confirmPlaceBtn').onclick = async () => {
     if (!state.pendingPreview) return;
-    if (state.pendingPreview.requires_reconfirmation && !state.pendingPreview.confirmation_id) {
+    if ((state.pendingPreview.requires_reconfirmation || state.pendingPreview.requires_budget_confirmation) && !state.pendingPreview.confirmation_id) {
       if (!$('#highValueCheck').checked) {
-        toast('Please check the ₹2,000+ confirmation box first.');
+        toast('Please check the confirmation box first.');
         return;
       }
-      const prev2 = await mcpCall('preview_order', { high_value_confirmed: true });
+      const prev2 = await mcpCall('preview_order', {
+        high_value_confirmed: Boolean(state.pendingPreview.requires_reconfirmation),
+        budget_confirmed: Boolean(state.pendingPreview.requires_budget_confirmation || state.pendingPreview.requires_reconfirmation),
+      });
       if (prev2.error) { toast(prev2.error); return; }
       await placeOrderWithId(prev2.confirmation_id);
       return;

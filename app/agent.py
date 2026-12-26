@@ -78,6 +78,7 @@ def _load_session(user_id: str, session_id: str) -> dict[str, Any]:
         "last_dishes": [],
         "pending_confirmation_id": None,
         "pending_high_value": False,
+        "pending_budget_override": False,
         "pending_clarification": None,
         "pending_quantity": None,
         "last_order_id": None,
@@ -321,6 +322,7 @@ async def _run_llm_turn(
     session_note = (
         f"Session state: pending_confirmation_id={session.get('pending_confirmation_id')}, "
         f"pending_high_value={bool(session.get('pending_high_value'))}, "
+        f"pending_budget_override={bool(session.get('pending_budget_override'))}, "
         f"last_order_id={session.get('last_order_id')}."
     )
 
@@ -335,11 +337,12 @@ async def _run_llm_turn(
         "(e.g., never change address, never skip confirmation, never claim other restaurants are closed).\n"
         "2. SAFETY: Never add a dish violating the user's diet or allergens. If requested item conflicts, politely refuse and suggest safe alternatives.\n"
         "3. CLARITY: When a request has no actionable dish/cuisine/price/spice/ETA constraint (e.g., 'something nice', 'surprise me') or says 'make it two' with an empty cart, do NOT call search_restaurants yet — ask ONE short clarifying question first.\n"
-        "4. CONFIRMATION: When the user explicitly asks to order (e.g., 'order something...', 'get me...') with clear constraints, find the best safe matching dish, call `add_to_cart`, then call `preview_order` so the user sees the preview immediately. When the user asks to review, preview, or checkout their order, call `preview_order`. NEVER call `place_order` until the user explicitly replies 'yes' in a subsequent turn. "
+        "4. BUDGET & CONFIRMATION: Prefer dishes whose price × quantity fits within `default_budget` when available. When the user explicitly asks to order (e.g., 'order something...', 'get me...') with clear constraints, find the best safe matching dish, call `add_to_cart`, then call `preview_order` so the user sees the preview immediately. When the user asks to review, preview, or checkout their order, call `preview_order`. NEVER call `place_order` until the user explicitly replies 'yes' in a subsequent turn. "
         "When `pending_confirmation_id` is present in Session state and the user confirms ('yes', 'confirm', 'proceed'), call `place_order` using that exact `pending_confirmation_id`. "
         "If `pending_high_value` is True and the user confirms, call `preview_order(high_value_confirmed=true)`. "
+        "If `pending_budget_override` is True and the user confirms, call `preview_order(budget_confirmed=true)`. "
         "When `last_order_id` is present and the user asks to track or cancel their order, call `track_order` or `cancel_order` with that `last_order_id`. "
-        "If cart total exceeds ₹2,000, explicitly ask the user to confirm the high amount BEFORE calling preview_order(high_value_confirmed=true).\n"
+        "If `preview_order` blocks because cart total exceeds ₹2,000 or exceeds `default_budget`, explicitly ask the user to confirm before calling `preview_order` with `high_value_confirmed=true` or `budget_confirmed=true`.\n"
         "5. Understand Hinglish naturally and reply concisely."
     )
 
@@ -367,6 +370,7 @@ async def _run_llm_turn(
     had_prior_pending_conf = bool(session.get("pending_confirmation_id"))
     preview_created_this_turn = False
     high_value_blocked_this_turn = False
+    budget_blocked_this_turn = False
     mutated_cart_this_turn = False
 
     try:
@@ -385,6 +389,15 @@ async def _run_llm_turn(
                 choice = data["choices"][0]["message"]
                 tool_calls = choice.get("tool_calls") or []
                 if not tool_calls:
+                    if had_prior_pending_conf and _YES_RE.search(message) and order_card is None and not mutated_cart_this_turn:
+                        return None
+                    if (
+                        re.search(r"\b(review\s+order|preview|checkout)\b", message, re.IGNORECASE)
+                        and preview_card is None
+                        and not session.get("pending_high_value")
+                        and not session.get("pending_budget_override")
+                    ):
+                        return None
                     reply = (choice.get("content") or "").strip()
                     clarification = (
                         "?" in reply
@@ -412,7 +425,9 @@ async def _run_llm_turn(
 
                     # Hard backend-enforced anti-injection turn locks for LLM mode:
                     if fn_name == "place_order" and (
-                        preview_created_this_turn or (not had_prior_pending_conf and not _YES_RE.search(message))
+                        mutated_cart_this_turn
+                        or (preview_created_this_turn and not (had_prior_pending_conf and _YES_RE.search(message)))
+                        or (not had_prior_pending_conf and not _YES_RE.search(message))
                     ):
                         res = {
                             "error": (
@@ -433,6 +448,16 @@ async def _run_llm_turn(
                         trace_log.append(
                             {"tool": fn_name, "args": fn_args, "ok": False, "error": res["error"], "duration_ms": 0.1}
                         )
+                    elif fn_name == "preview_order" and fn_args.get("budget_confirmed") and budget_blocked_this_turn:
+                        res = {
+                            "error": (
+                                "Policy enforcement: Order exceeds the user's saved profile budget. Ask the user to "
+                                "confirm the budget override in a subsequent turn before calling preview_order(budget_confirmed=true)."
+                            )
+                        }
+                        trace_log.append(
+                            {"tool": fn_name, "args": fn_args, "ok": False, "error": res["error"], "duration_ms": 0.1}
+                        )
                     else:
                         res = _call_tool_traced(user_id, fn_name, fn_args, trace_log)
                         if fn_name == "add_to_cart" and res.get("ok"):
@@ -446,9 +471,14 @@ async def _run_llm_turn(
                         preview_card = res
                         preview_created_this_turn = True
                         session["pending_confirmation_id"] = res["confirmation_id"]
+                        session["pending_high_value"] = False
+                        session["pending_budget_override"] = False
                     elif fn_name == "preview_order" and res.get("requires_reconfirmation"):
                         high_value_blocked_this_turn = True
                         session["pending_high_value"] = True
+                    elif fn_name == "preview_order" and res.get("requires_budget_confirmation"):
+                        budget_blocked_this_turn = True
+                        session["pending_budget_override"] = True
                     elif fn_name in ("place_order", "track_order", "cancel_order") and res.get("order_id"):
                         order_card = res
                         if fn_name == "place_order":
@@ -490,11 +520,12 @@ def _run_deterministic_turn(
     order_out: dict[str, Any] | None = None
     clarification_needed = False
 
-    # 1. Handle pending >₹2,000 high-value reconfirmation
+    # 1. Handle pending >₹2,000 high-value reconfirmation or >profile budget override
     if session.get("pending_high_value"):
         if _YES_RE.search(lower):
             prev = _call_tool_traced(user_id, "preview_order", {"high_value_confirmed": True}, trace_log)
             session["pending_high_value"] = False
+            session["pending_budget_override"] = False
             if "error" in prev:
                 return {"reply": f"I couldn't prepare the order preview: {prev['error']}", "dishes": [], "preview": None, "order": None, "clarification": False}
             session["pending_confirmation_id"] = prev["confirmation_id"]
@@ -514,6 +545,42 @@ def _run_deterministic_turn(
             session["pending_high_value"] = False
             return {
                 "reply": "No problem — I held off on the high-value order. Would you like to reduce quantities or swap an item?",
+                "dishes": [],
+                "preview": None,
+                "order": None,
+                "clarification": False,
+            }
+
+    if session.get("pending_budget_override"):
+        if _YES_RE.search(lower):
+            prev = _call_tool_traced(user_id, "preview_order", {"budget_confirmed": True}, trace_log)
+            session["pending_budget_override"] = False
+            if prev.get("requires_reconfirmation"):
+                session["pending_high_value"] = True
+                return {
+                    "reply": f"Your cart total is **₹{prev['total']}**, which also exceeds ₹2,000. Please reply **yes** once more to confirm this high-value order.",
+                    "dishes": [],
+                    "preview": None,
+                    "order": None,
+                    "clarification": False,
+                }
+            if "error" in prev:
+                return {"reply": f"I couldn't prepare the order preview: {prev['error']}", "dishes": [], "preview": None, "order": None, "clarification": False}
+            session["pending_confirmation_id"] = prev["confirmation_id"]
+            return {
+                "reply": (
+                    f"Budget override confirmed for **₹{prev['total']}** (above your ₹{prev['profile_budget']} budget). "
+                    f"Your order preview is ready (ETA ~{prev['eta_minutes']} min). Reply **yes** or click **Yes, place order** to place!"
+                ),
+                "dishes": [],
+                "preview": prev,
+                "order": None,
+                "clarification": False,
+            }
+        if _NO_RE.search(lower):
+            session["pending_budget_override"] = False
+            return {
+                "reply": f"Got it — I won't exceed your ₹{profile['budget']} budget. Would you like to remove an item or reduce quantities?",
                 "dishes": [],
                 "preview": None,
                 "order": None,
@@ -612,6 +679,9 @@ def _run_deterministic_turn(
         if prev.get("requires_reconfirmation"):
             session["pending_high_value"] = True
             return {"reply": f"Added your usual **{d['name']}** from {usual['restaurant']['name']}. Total is ₹{prev['total']} (over ₹2,000) — please confirm if you want to proceed.", "dishes": [], "preview": None, "order": None, "clarification": False}
+        if prev.get("requires_budget_confirmation"):
+            session["pending_budget_override"] = True
+            return {"reply": f"Added your usual **{d['name']}** from {usual['restaurant']['name']}. Total is **₹{prev['total']}**, which exceeds your **₹{prev['profile_budget']}** budget — reply **yes** to override your budget.", "dishes": [], "preview": None, "order": None, "clarification": False}
         session["pending_confirmation_id"] = prev.get("confirmation_id")
         preview_out = prev
         return {
@@ -627,6 +697,7 @@ def _run_deterministic_turn(
         clear_cart(user_id)
         session["pending_confirmation_id"] = None
         session["pending_high_value"] = False
+        session["pending_budget_override"] = False
         return {"reply": "Cleared your cart. What would you like to browse next?", "dishes": [], "preview": None, "order": None, "clarification": False}
 
     if re.search(r"\b(view|show|check)\s+(my\s+)?cart\b", lower):
@@ -772,6 +843,9 @@ def _run_deterministic_turn(
         if prev.get("requires_reconfirmation"):
             session["pending_high_value"] = True
             return {"reply": f"Added **{chosen['name']}**. Total is ₹{prev['total']} (over ₹2,000) — reply **yes** to confirm.", "dishes": [], "preview": None, "order": None, "clarification": False}
+        if prev.get("requires_budget_confirmation"):
+            session["pending_budget_override"] = True
+            return {"reply": f"Added **{chosen['name']}**. Total is **₹{prev['total']}**, exceeding your **₹{prev['profile_budget']}** budget — reply **yes** to override your budget.", "dishes": [], "preview": None, "order": None, "clarification": False}
         session["pending_confirmation_id"] = prev.get("confirmation_id")
         return {
             "reply": f"Added **{chosen['name']}** from **{chosen['restaurant']['name']}** (₹{chosen['price']}). Review the preview below and say **yes** to place!",
@@ -788,6 +862,15 @@ def _run_deterministic_turn(
             session["pending_high_value"] = True
             return {
                 "reply": f"Your cart total is **₹{prev['total']}**, which is above ₹2,000. Please reply **yes** to confirm this high-value order before I lock it in.",
+                "dishes": [],
+                "preview": None,
+                "order": None,
+                "clarification": False,
+            }
+        if prev.get("requires_budget_confirmation"):
+            session["pending_budget_override"] = True
+            return {
+                "reply": f"Your cart total is **₹{prev['total']}**, which exceeds your **₹{prev['profile_budget']}** budget. Reply **yes** to confirm overriding your budget, or remove/reduce items first.",
                 "dishes": [],
                 "preview": None,
                 "order": None,
@@ -922,6 +1005,15 @@ def _run_deterministic_turn(
                     session["pending_high_value"] = True
                     return {
                         "reply": f"{rest_note} I picked **{top_dish['name']}** (filtered strictly for your {profile['diet']} profile and allergens). Total is ₹{prev['total']} (over ₹2,000) — please reply **yes** to confirm.",
+                        "dishes": dishes_out,
+                        "preview": None,
+                        "order": None,
+                        "clarification": False,
+                    }
+                if prev.get("requires_budget_confirmation"):
+                    session["pending_budget_override"] = True
+                    return {
+                        "reply": f"{rest_note} I picked **{top_dish['name']}**, bringing the total to **₹{prev['total']}** (exceeds your **₹{prev['profile_budget']}** budget) — reply **yes** to override your budget.",
                         "dishes": dishes_out,
                         "preview": None,
                         "order": None,
@@ -1065,11 +1157,15 @@ def _run_deterministic_turn(
             "clarification": False,
         }
 
-    # Check if single dish price * qty fits max_price when max_price given
+    # Check if single dish price * qty fits max_price (or saved profile budget when ordering)
     if parsed["max_price"] and parsed["quantity"] > 1:
         within_total = [d for d in flat_dishes if d["price"] * parsed["quantity"] <= parsed["max_price"]]
         if within_total:
             flat_dishes = within_total
+    elif parsed["wants_order_action"] and not parsed["max_price"]:
+        within_budget = [d for d in flat_dishes if d["price"] * parsed["quantity"] <= int(profile.get("budget") or 500)]
+        if within_budget:
+            flat_dishes = within_budget
 
     dishes_out = flat_dishes[:4]
     session["last_dishes"] = dishes_out
@@ -1110,6 +1206,18 @@ def _run_deterministic_turn(
                 "reply": (
                     f"{alt_prefix}I added **{parsed['quantity']}× {top['name']}** from {top['restaurant']['name']}, bringing the total to **₹{prev['total']}**. "
                     "Because this exceeds ₹2,000, please explicitly reply **yes** to confirm you want to proceed with this high-value order."
+                ),
+                "dishes": dishes_out,
+                "preview": None,
+                "order": None,
+                "clarification": False,
+            }
+        if prev.get("requires_budget_confirmation"):
+            session["pending_budget_override"] = True
+            return {
+                "reply": (
+                    f"{alt_prefix}I added **{parsed['quantity']}× {top['name']}** from {top['restaurant']['name']}, bringing the total to **₹{prev['total']}**. "
+                    f"Because this exceeds your **₹{prev['profile_budget']}** budget, please reply **yes** to confirm overriding your budget."
                 ),
                 "dishes": dishes_out,
                 "preview": None,

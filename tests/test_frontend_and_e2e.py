@@ -87,7 +87,7 @@ def test_end_to_end_multiturn_journey_and_group_order(client: TestClient):
         json={
             "email": "e2e_user@twiggy.ai",
             "password": "strongpassword123",
-            "profile": {"city": "Bengaluru", "diet": "veg", "allergens": ["peanut"], "budget": 600},
+            "profile": {"city": "Bengaluru", "diet": "veg", "allergens": ["peanut"], "budget": 1000},
         },
     )
     assert signup.status_code == 201
@@ -111,8 +111,9 @@ def test_end_to_end_multiturn_journey_and_group_order(client: TestClient):
 
     # 5. Preview and confirm
     r4 = client.post("/api/chat", headers=h, json={"message": "review order", "stream": False}).json()
-    assert r4["preview"]["confirmation_id"]
+    assert r4["preview"] is not None and r4["preview"]["confirmation_id"], f"Unexpected r4={r4}"
     r5 = client.post("/api/chat", headers=h, json={"message": "yes", "stream": False}).json()
+    assert r5["order"] is not None, f"Expected placed order, got r5={r5}, r4={r4}"
     oid = r5["order"]["order_id"]
     assert r5["order"]["status"] == "PLACED"
 

@@ -38,8 +38,13 @@ def normalize_profile(raw: dict[str, Any] | None) -> dict[str, Any]:
         allergens_raw = [x.strip() for x in allergens_raw.split(",") if x.strip()]
     allergens = sorted({str(a).strip().lower() for a in allergens_raw if str(a).strip()})
 
+    raw_budget = raw.get("budget")
+    if "budget_enforced" in raw:
+        budget_enforced = bool(raw.get("budget_enforced"))
+    else:
+        budget_enforced = raw_budget is not None and raw_budget != ""
     try:
-        budget = int(raw.get("budget") if raw.get("budget") is not None else 500)
+        budget = int(raw_budget if raw_budget is not None and raw_budget != "" else 500)
     except (TypeError, ValueError):
         budget = 500
     budget = max(50, min(budget, 50000))
@@ -65,6 +70,7 @@ def normalize_profile(raw: dict[str, Any] | None) -> dict[str, Any]:
         "diet": diet,
         "allergens": allergens,
         "budget": budget,
+        "budget_enforced": budget_enforced,
     }
 
 
@@ -249,6 +255,8 @@ def update_profile(user_id: str, updates: dict[str, Any]) -> dict[str, Any]:
     """Merge and persist profile updates for an authenticated user."""
     current = get_profile(user_id)
     merged = {**current, **{k: v for k, v in updates.items() if v is not None}}
+    if "budget" in updates and updates.get("budget") is not None:
+        merged["budget_enforced"] = True
     if (
         "city" in updates
         and updates.get("city")

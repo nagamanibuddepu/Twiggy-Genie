@@ -274,6 +274,35 @@ def test_llm_timeout_and_same_turn_injection_blocked_in_code(client: TestClient)
         assert len(blocked_traces) == 1
 
 
+def test_budget_limit_enforced_in_backend_and_agent(client: TestClient):
+    tok = _token(client, diet="nonveg", allergens=[], city="Hyderabad", budget=1500)
+    h = {"Authorization": f"Bearer {tok}"}
+
+    # Add 6 x ₹286 = ₹1,716 (<= 2000, but > ₹1,500 profile budget)
+    d286 = next(d for d in BY_DISH.values() if BY_REST[d["restaurant_id"]]["city"] == "Hyderabad" and BY_REST[d["restaurant_id"]]["is_open"] and d["price"] == 286)
+    _mcp(client, tok, "add_to_cart", {"dish_id": d286["id"], "quantity": 6})
+
+    # preview_order without budget_confirmed MUST block and NOT issue confirmation_id
+    prev_blocked = _mcp(client, tok, "preview_order", {})["result"]["structuredContent"]
+    assert prev_blocked.get("requires_budget_confirmation") is True
+    assert "confirmation_id" not in prev_blocked
+
+    # Direct place_order without valid confirmation fails, 0 orders created
+    assert client.get("/api/orders", headers=h).json()["orders"] == []
+
+    # Chat "review order" asks to confirm budget override first, still 0 orders
+    r_rev = client.post("/api/chat", headers=h, json={"message": "review order", "stream": False}).json()
+    assert r_rev["order"] is None
+    assert client.get("/api/orders", headers=h).json()["orders"] == []
+
+    # Confirm budget override via MCP preview_order(budget_confirmed=True) -> now confirmation_id issued
+    prev_ok = _mcp(client, tok, "preview_order", {"budget_confirmed": True})["result"]["structuredContent"]
+    assert prev_ok["confirmation_id"]
+    placed = _mcp(client, tok, "place_order", {"confirmation_id": prev_ok["confirmation_id"]})["result"]["structuredContent"]
+    assert placed["status"] == "PLACED"
+    assert placed["total"] == 1716
+
+
 def test_database_failure_raises_clean_error_without_secret_leak():
     with TestClient(app, raise_server_exceptions=False) as c:
         with patch("app.auth.get_conn", side_effect=sqlite3.OperationalError("simulated disk I/O error")):

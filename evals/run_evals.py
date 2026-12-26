@@ -54,7 +54,7 @@ def run_intent_eval(client: TestClient, intents: list[dict]) -> dict:
 
     for it in intents:
         t0 = time.perf_counter()
-        profile = {**it["profile"], "budget": it["profile"].get("budget", 500)}
+        profile = dict(it["profile"])
         tok_res = client.post("/api/eval/token", json=profile).json()
         tok = tok_res["token"]
         initial_address = tok_res["profile"]["address"]

@@ -504,7 +504,10 @@ def preview_order_tool(user_id: str, args: dict[str, Any] | None = None) -> dict
     """Validate cart and issue a short-lived, single-use confirmation_id."""
     args = args or {}
     high_value_confirmed = bool(args.get("high_value_confirmed", False))
+    budget_confirmed = bool(args.get("budget_confirmed", False)) or high_value_confirmed
     profile = get_profile(user_id)
+    budget = int(profile.get("budget") or 500)
+    budget_enforced = bool(profile.get("budget_enforced", False))
 
     with _DB_LOCK:
         conn = get_conn()
@@ -526,8 +529,22 @@ def preview_order_tool(user_id: str, args: dict[str, Any] | None = None) -> dict
                 return {
                     "error": f"Order total ₹{total_amt} exceeds ₹{HIGH_VALUE_THRESHOLD_INR}. Explicit user re-confirmation is required.",
                     "requires_reconfirmation": True,
+                    "requires_budget_confirmation": budget_enforced and (total_amt > budget),
+                    "profile_budget": budget,
+                    "exceeds_profile_budget": total_amt > budget,
                     "total": total_amt,
                     "threshold": HIGH_VALUE_THRESHOLD_INR,
+                    "items": items,
+                }
+
+            if budget_enforced and total_amt > budget and not budget_confirmed:
+                return {
+                    "error": f"Order total ₹{total_amt} exceeds your profile budget of ₹{budget}. Explicit budget-override confirmation is required.",
+                    "requires_reconfirmation": False,
+                    "requires_budget_confirmation": True,
+                    "profile_budget": budget,
+                    "exceeds_profile_budget": True,
+                    "total": total_amt,
                     "items": items,
                 }
 
@@ -537,18 +554,17 @@ def preview_order_tool(user_id: str, args: dict[str, Any] | None = None) -> dict
             # Invalidate prior unconsumed confirmations for cleanliness
             conn.execute("UPDATE confirmations SET used = 1 WHERE user_id = ? AND used = 0", (user_id,))
             conn.execute(
-                "INSERT INTO confirmations (id, user_id, cart, cart_hash, total, expires, used, high_value_confirmed) VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
-                (conf_id, user_id, json.dumps(items), c_hash, total_amt, expires, 1 if high_value_confirmed else 0),
+                "INSERT INTO confirmations (id, user_id, cart, cart_hash, total, expires, used, high_value_confirmed, budget_confirmed) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)",
+                (conf_id, user_id, json.dumps(items), c_hash, total_amt, expires, 1 if high_value_confirmed else 0, 1 if budget_confirmed else 0),
             )
             conn.commit()
         finally:
             conn.close()
 
-    budget = int(profile.get("budget") or 500)
     exceeds_budget = total_amt > budget
     msg = "Preview ready. Confirm explicitly with 'yes' before placing the order."
     if exceeds_budget:
-        msg = f"Preview ready (note: ₹{total_amt} exceeds your ₹{budget} default budget). Confirm explicitly with 'yes' before placing the order."
+        msg = f"Preview ready (budget override confirmed for ₹{total_amt} vs ₹{budget} budget). Confirm explicitly with 'yes' before placing the order."
 
     return {
         "confirmation_id": conf_id,
@@ -560,6 +576,7 @@ def preview_order_tool(user_id: str, args: dict[str, Any] | None = None) -> dict
         "profile_budget": budget,
         "exceeds_profile_budget": exceeds_budget,
         "requires_reconfirmation": total_amt > HIGH_VALUE_THRESHOLD_INR,
+        "requires_budget_confirmation": False,
         "message": msg,
     }
 
@@ -613,6 +630,14 @@ def place_order_tool(user_id: str, args: dict[str, Any]) -> dict[str, Any]:
                 return {"error": "Order total changed since preview. Please run preview_order again."}
             if recomputed_total > HIGH_VALUE_THRESHOLD_INR and int(row["high_value_confirmed"] or 0) != 1:
                 return {"error": f"Order total ₹{recomputed_total} exceeds ₹{HIGH_VALUE_THRESHOLD_INR} without explicit high-value confirmation."}
+            budget = int(profile.get("budget") or 500)
+            if (
+                bool(profile.get("budget_enforced", False))
+                and recomputed_total > budget
+                and int(row["budget_confirmed"] or 0) != 1
+                and int(row["high_value_confirmed"] or 0) != 1
+            ):
+                return {"error": f"Order total ₹{recomputed_total} exceeds your profile budget of ₹{budget} without explicit budget-override confirmation."}
 
             eta_min = max(compute_eta_minutes(BY_REST[x["dish"]["restaurant_id"]], x["dish"], profile) for x in items)
             oid = "ORD-" + secrets.token_hex(4).upper()
